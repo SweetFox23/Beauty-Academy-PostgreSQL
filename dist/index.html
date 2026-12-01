@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Learn from beauty professionals. Explore courses in makeup, skincare, nail care, hairdressing, and cosmetology."
+    />
+    <title>Beauty Academy</title>
+    <link rel="icon" href="assets/brand.png" />
+    <link rel="stylesheet" href="site.css" />
+    <link rel="stylesheet" href="mila.css" />
+    <script src="icons.js" defer></script>
+    <script src="content.js" defer></script>
+    <script src="quiz.js" defer></script>
+    <script src="course-model.js" defer></script>
+    <script src="tutorials.js" defer></script>
+    <script src="library.js" defer></script>
+    <script src="editor.js" defer></script>
+    <script src="account.js" defer></script>
+    <script src="site.js" defer></script>
+    <script src="mila-engine.js" defer></script>
+    <script src="mila-format.js" defer></script>
+    <script src="mila-navigation.js" defer></script>
+    <script src="mila-widget.js" defer></script>
+  </head>
+  <body>
+    <div id="app">
+      <main class="wrap">
+        <p class="empty" role="status">Loading Beauty Academy…</p>
+      </main>
+    </div>
+    <dialog id="search" aria-labelledby="search-title">
+      <form method="dialog">
+        <button class="close" aria-label="Close">×</button>
+      </form>
+      <h2 id="search-title">Find a Course</h2>
+      <input
+        id="query"
+        type="search"
+        placeholder="Search for courses…"
+        aria-label="Search courses"
+        autofocus
+      />
+      <div id="results"></div>
+    </dialog>
+    <dialog id="login" aria-labelledby="login-title">
+      <form method="dialog">
+        <button class="close" aria-label="Close">×</button>
+      </form>
+      <h2 id="login-title">Edit Profile</h2>
+      <p>This name appears in your Beauty Academy profile.</p>
+      <form id="login-form">
+        <label for="name">Display name</label>
+        <input
+          id="name"
+          name="name"
+          required
+          maxlength="80"
+          autocomplete="given-name"
+          autofocus
+        />
+        <p role="status"></p>
+        <button class="pill dark">Save name</button>
+      </form>
+    </dialog>
+    <dialog id="message" aria-labelledby="message-title">
+      <form method="dialog">
+        <button class="close" aria-label="Close">×</button>
+      </form>
+      <h2 id="message-title"></h2>
+      <p></p>
+    </dialog>
+  </body>
+</html>

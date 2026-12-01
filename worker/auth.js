@@ -1,0 +1,366 @@
+import { argon2idAsync } from "@noble/hashes/argon2.js";
+
+const sessionCookie = "__Host-beauty_session";
+const sessionDuration = 7 * 24 * 60 * 60;
+const authWindow = 15 * 60_000;
+const dummySalt = "00000000000000000000000000000000";
+const encoder = new TextEncoder();
+
+function hex(bytes) {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
+}
+
+function unhex(value) {
+  return Uint8Array.from(value.match(/../g) ?? [], (pair) =>
+    parseInt(pair, 16),
+  );
+}
+
+function randomHex(length) {
+  return hex(crypto.getRandomValues(new Uint8Array(length)));
+}
+
+async function digest(value) {
+  return hex(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", encoder.encode(value)),
+    ),
+  );
+}
+
+async function hashPassword(password, salt) {
+  const bytes = await argon2idAsync(encoder.encode(password), unhex(salt), {
+    m: 19 * 1024,
+    t: 2,
+    p: 1,
+    dkLen: 32,
+  });
+  return hex(bytes);
+}
+
+function secureEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let i = 0; i < a.length; i++)
+    difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return difference === 0;
+}
+
+function usernameFor(value) {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+function validUsername(username) {
+  return /^[a-z0-9][a-z0-9._-]{2,31}$/.test(username);
+}
+
+function validNewPassword(password) {
+  return (
+    typeof password === "string" &&
+    [...password].length >= 12 &&
+    encoder.encode(password).length <= 512
+  );
+}
+
+function usablePassword(password) {
+  return (
+    typeof password === "string" &&
+    password.length > 0 &&
+    encoder.encode(password).length <= 512
+  );
+}
+
+function displayNameFor(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function accountQuery(db, owner) {
+  return db
+    .prepare(
+      "SELECT username, display_name, password_hash, password_salt, recovery_hash, password_epoch FROM site_accounts WHERE owner_id = ?",
+    )
+    .bind(owner)
+    .first();
+}
+
+function cleanUser(row) {
+  return { username: row.username, displayName: row.display_name };
+}
+
+function cookie(request) {
+  const match = (request.headers.get("cookie") ?? "").match(
+    /(?:^|;\s*)__Host-beauty_session=([a-f0-9]{64})(?:;|$)/,
+  );
+  return match?.[1];
+}
+
+function sessionHeader(value, maxAge = sessionDuration) {
+  return `${sessionCookie}=${value}; Path=/; Max-Age=${maxAge}; Secure; HttpOnly; SameSite=Lax`;
+}
+
+async function getSession(request, db, owner) {
+  const token = cookie(request);
+  if (!token || !owner) return null;
+  const result = await db
+    .prepare(
+      "SELECT a.username, a.display_name, a.password_epoch FROM site_sessions s JOIN site_accounts a ON a.owner_id = s.owner_id AND a.password_epoch = s.password_epoch WHERE s.token_hash = ? AND s.owner_id = ? AND s.expires_at > ?",
+    )
+    .bind(await digest(token), owner, Date.now())
+    .first();
+  return result;
+}
+
+function sameOrigin(request, url) {
+  const origin = request.headers.get("origin");
+  const site = request.headers.get("sec-fetch-site");
+  return (
+    (!origin || origin === url.origin) && (!site || site === "same-origin")
+  );
+}
+
+async function authBudget(db, owner) {
+  const now = Date.now();
+  const row = await db
+    .prepare(
+      "INSERT INTO site_auth_attempts (owner_id, attempts, window_until) VALUES (?, 1, ?) ON CONFLICT (owner_id) DO UPDATE SET attempts = CASE WHEN site_auth_attempts.window_until <= ? THEN 1 WHEN site_auth_attempts.attempts >= 9 THEN 9 ELSE site_auth_attempts.attempts + 1 END, window_until = CASE WHEN site_auth_attempts.window_until <= ? THEN excluded.window_until ELSE site_auth_attempts.window_until END RETURNING attempts, window_until",
+    )
+    .bind(owner, now + authWindow, now, now)
+    .first();
+  return row.attempts <= 8
+    ? 0
+    : Math.max(1, Math.ceil((row.window_until - now) / 1000));
+}
+
+async function mintSession(db, owner, epoch, request) {
+  const token = randomHex(32);
+  const now = Date.now();
+  const previous = cookie(request);
+  const statements = [
+    db
+      .prepare(
+        "DELETE FROM site_sessions WHERE owner_id = ? AND (expires_at <= ? OR password_epoch < ?)",
+      )
+      .bind(owner, now, epoch),
+  ];
+  if (previous)
+    statements.push(
+      db
+        .prepare(
+          "DELETE FROM site_sessions WHERE owner_id = ? AND token_hash = ?",
+        )
+        .bind(owner, await digest(previous)),
+    );
+  statements.push(
+    db
+      .prepare(
+        "INSERT INTO site_sessions (token_hash, owner_id, password_epoch, expires_at) VALUES (?, ?, ?, ?)",
+      )
+      .bind(await digest(token), owner, epoch, now + sessionDuration * 1000),
+  );
+  statements.push(
+    db.prepare("DELETE FROM site_auth_attempts WHERE owner_id = ?").bind(owner),
+  );
+  await db.batch(statements);
+  return sessionHeader(token);
+}
+
+function recoveryParts() {
+  const token = randomHex(24);
+  return { formatted: token.match(/.{6}/g).join("-"), token };
+}
+
+function recoveryValue(value) {
+  if (typeof value !== "string" || value.length > 70) return "";
+  const clean = value.toLowerCase().replace(/[\s-]/g, "");
+  return /^[a-f0-9]{48}$/.test(clean) ? clean : "";
+}
+
+async function signup(db, owner, request, input, account) {
+  if (account)
+    return json(
+      {
+        error: "An account already exists. Sign in or use your recovery code.",
+      },
+      409,
+    );
+  const username = usernameFor(input.username);
+  const displayName = displayNameFor(input.displayName) || username;
+  if (!validUsername(username))
+    return json(
+      {
+        error:
+          "Use 3–32 letters, numbers, dots, dashes or underscores for the username.",
+      },
+      400,
+    );
+  if (displayName.length > 80)
+    return json(
+      { error: "Use up to 80 characters for the display name." },
+      400,
+    );
+  if (!validNewPassword(input.password))
+    return json(
+      { error: "Use at least 12 characters for your password." },
+      400,
+    );
+  const salt = randomHex(16);
+  const recovery = recoveryParts();
+  const hash = await hashPassword(input.password, salt);
+  const result = await db
+    .prepare(
+      "INSERT INTO site_accounts (owner_id, username, display_name, password_hash, password_salt, recovery_hash) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(owner_id) DO NOTHING",
+    )
+    .bind(
+      owner,
+      username,
+      displayName,
+      hash,
+      salt,
+      await digest(recovery.token),
+    )
+    .run();
+  if (!result.meta.changes)
+    return json({ error: "An account already exists. Sign in." }, 409);
+  const header = await mintSession(db, owner, 1, request);
+  return json(
+    { user: { username, displayName }, recoveryCode: recovery.formatted },
+    201,
+    { "Set-Cookie": header },
+  );
+}
+
+async function login(db, owner, request, input, account) {
+  if (!usablePassword(input.password))
+    return json({ error: "Enter a username and password." }, 400);
+  const hash = await hashPassword(
+    input.password,
+    account?.password_salt ?? dummySalt,
+  );
+  if (
+    !account ||
+    !secureEqual(hash, account.password_hash) ||
+    usernameFor(input.username) !== account.username
+  ) {
+    return json({ error: "The username or password is incorrect." }, 401);
+  }
+  const header = await mintSession(db, owner, account.password_epoch, request);
+  return json({ user: cleanUser(account) }, 200, { "Set-Cookie": header });
+}
+
+async function replacePassword(db, owner, request, input, account, recover) {
+  if (!account) return json({ error: "No account has been created yet." }, 404);
+  if (!validNewPassword(input.password))
+    return json(
+      { error: "Use at least 12 characters for the new password." },
+      400,
+    );
+  if (recover) {
+    const code = recoveryValue(input.recoveryCode);
+    if (
+      usernameFor(input.username) !== account.username ||
+      !code ||
+      !secureEqual(await digest(code), account.recovery_hash)
+    ) {
+      return json(
+        { error: "The username or recovery code is incorrect." },
+        401,
+      );
+    }
+  } else {
+    if (!(await getSession(request, db, owner)))
+      return json({ error: "Sign in again first." }, 401);
+    if (
+      !usablePassword(input.currentPassword) ||
+      !secureEqual(
+        await hashPassword(input.currentPassword, account.password_salt),
+        account.password_hash,
+      )
+    ) {
+      return json({ error: "The current password is incorrect." }, 401);
+    }
+  }
+  const salt = randomHex(16);
+  const recovery = recoveryParts();
+  const hash = await hashPassword(input.password, salt);
+  const result = await db
+    .prepare(
+      "UPDATE site_accounts SET password_hash = ?, password_salt = ?, recovery_hash = ?, password_epoch = password_epoch + 1 WHERE owner_id = ? AND password_epoch = ?",
+    )
+    .bind(
+      hash,
+      salt,
+      await digest(recovery.token),
+      owner,
+      account.password_epoch,
+    )
+    .run();
+  if (!result.meta.changes)
+    return json({ error: "The account changed. Sign in again." }, 409);
+  const header = await mintSession(
+    db,
+    owner,
+    account.password_epoch + 1,
+    request,
+  );
+  return json(
+    { user: cleanUser(account), recoveryCode: recovery.formatted },
+    200,
+    { "Set-Cookie": header },
+  );
+}
+
+async function authApi(request, db, url, owner) {
+  if (url.pathname === "/api/session") {
+    if (request.method !== "GET")
+      return json({ error: "Method not allowed." }, 405);
+    const session = await getSession(request, db, owner);
+    const account = session || (await accountQuery(db, owner));
+    const learning = session ? await readLearning(db, owner) : null;
+    return json({
+      hasAccount: !!account,
+      user: session ? cleanUser(session) : null,
+      learning: learning?.state ?? null,
+      needsImport: session ? learning.revision === 0 : false,
+    });
+  }
+  if (request.method !== "POST")
+    return json({ error: "Method not allowed." }, 405);
+  if (!sameOrigin(request, url))
+    return json({ error: "Invalid request origin." }, 403);
+  const action = url.pathname.split("/").at(-1);
+  if (action === "logout") {
+    const token = cookie(request);
+    if (token)
+      await db
+        .prepare(
+          "DELETE FROM site_sessions WHERE owner_id = ? AND token_hash = ?",
+        )
+        .bind(owner, await digest(token))
+        .run();
+    return json({ ok: true }, 200, { "Set-Cookie": sessionHeader("", 0) });
+  }
+  if (!["signup", "login", "recover", "password"].includes(action))
+    return json({ error: "Not found." }, 404);
+  const input = await parseBody(request, 4096);
+  if (!input) return json({ error: "Invalid request." }, 400);
+  const account = await accountQuery(db, owner);
+  const retry = await authBudget(db, owner);
+  if (retry)
+    return json(
+      { error: "Too many attempts. Try again in a few minutes." },
+      429,
+      { "Retry-After": String(retry) },
+    );
+  if (action === "signup") return signup(db, owner, request, input, account);
+  if (action === "login") return login(db, owner, request, input, account);
+  return replacePassword(
+    db,
+    owner,
+    request,
+    input,
+    account,
+    action === "recover",
+  );
+}

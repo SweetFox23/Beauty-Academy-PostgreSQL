@@ -1,0 +1,6 @@
+assets.py
+dist/server/
+node_modules/
+.academy-local/
+.env
+.vs/

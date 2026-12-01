@@ -1,0 +1,32 @@
+\set ON_ERROR_STOP on
+\pset pager off
+SET password_encryption = 'scram-sha-256';
+
+SELECT NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'beauty_app') AS create_role,
+       NOT EXISTS (
+           SELECT 1 FROM pg_authid WHERE rolname = 'beauty_app' AND rolpassword IS NOT NULL
+       ) AS needs_password
+\gset
+\if :create_role
+    CREATE ROLE beauty_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+\endif
+\if :needs_password
+    \echo Set a database password for beauty_app.
+    \password beauty_app
+\endif
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_database
+        WHERE datname = 'beauty_academy' AND pg_get_userbyid(datdba) <> 'beauty_app'
+    ) THEN
+        RAISE EXCEPTION 'Database beauty_academy already exists under a different owner.';
+    END IF;
+END;
+$$;
+
+SELECT 'CREATE DATABASE beauty_academy OWNER beauty_app'
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'beauty_academy')
+\gexec
+\echo Database beauty_academy is ready.

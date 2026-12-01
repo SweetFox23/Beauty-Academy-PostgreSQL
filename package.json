@@ -1,0 +1,15 @@
+{
+  "name": "beauty-academy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "npm run build && node --test tests/mila.test.mjs",
+    "build": "node scripts/build-site.mjs",
+    "start:postgres": "npm run build && node scripts/launch-postgres.mjs"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.0.1",
+    "esbuild": "0.25.12",
+    "pg": "8.16.3"
+  }
+}
