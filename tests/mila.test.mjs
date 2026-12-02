@@ -49,6 +49,43 @@ test("provider errors, empty answers and timeouts produce safe errors", async ()
   const result = await createMilaChat(config, async () => { throw new DOMException("timeout", "TimeoutError"); })(body, db, "owner");
   assert.match(result.error, /не успела/);
 });
+test("GigaChat exchanges credentials, reuses tokens and refreshes a rejected token", async () => {
+  let tokenRequests = 0;
+  const sentTokens = [];
+  const chat = createMilaChat({ ...config, provider: "gigachat", model: "GigaChat-2" }, async (url, options) => {
+    if (url === "https://ngw.devices.sberbank.ru:9443/api/v2/oauth") {
+      tokenRequests++;
+      assert.equal(options.headers.Authorization, "Basic fake-test-key");
+      assert.match(options.headers.RqUID, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      assert.equal(options.body.get("scope"), "GIGACHAT_API_PERS");
+      return Response.json({ access_token: "test-token-" + tokenRequests, expires_at: Math.floor(Date.now() / 1000) + 1800 });
+    }
+    assert.equal(url, "https://api.giga.chat/v1/chat/completions");
+    const request = JSON.parse(options.body);
+    assert.equal(request.model, "GigaChat-2");
+    assert.equal(request.reasoning, undefined);
+    assert.equal(request.messages.filter((message) => message.role === "system").length, 1);
+    assert.match(request.messages[0].content, /Макияж/);
+    assert.doesNotMatch(request.messages[0].content, /HIDDEN-DRAFT|"correct"/);
+    sentTokens.push(options.headers.Authorization);
+    if (sentTokens.length === 2) return new Response(null, { status: 401 });
+    return Response.json({ choices: [{ message: { content: "Ответ Милы" } }] });
+  });
+  for (let i = 0; i < 3; i++) {
+    const result = await chat(body, db, "owner");
+    assert.deepEqual(result, { status: 200, text: "Ответ Милы", model: "GigaChat-2" });
+  }
+  assert.equal(tokenRequests, 2);
+  assert.deepEqual(sentTokens, ["Bearer test-token-1", "Bearer test-token-1", "Bearer test-token-2", "Bearer test-token-2"]);
+});
+test("GigaChat OAuth failure reports its status without leaking credentials", async () => {
+  const chat = createMilaChat({ ...config, provider: "gigachat" }, async () =>
+    new Response("private provider details and fake-test-key", { status: 401 }));
+  const result = await chat(body, db, "owner");
+  assert.equal(result.status, 503);
+  assert.match(result.error, /GigaChat не выдал токен \(HTTP 401\)/);
+  assert.doesNotMatch(result.error, /private provider details|fake-test-key/);
+});
 test("limits repeated requests", async () => {
   let calls = 0;
   const chat = createMilaChat(config, async () => { calls++; return Response.json({ choices: [{ message: { content: "Ответ" } }] }); });

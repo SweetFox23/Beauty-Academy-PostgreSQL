@@ -19,7 +19,7 @@
       placeholder: "Ask about courses, quizzes or beauty…",
       welcome:
         "Hi, I’m Mila. I can help you pick a course, work through a quiz question or learn a beauty basic.",
-      privacy: "Messages and site materials are sent to OpenRouter / NVIDIA. Do not share personal data. AI can make mistakes.",
+      privacy: "Messages and site materials are sent to the configured AI provider. Do not share personal data. AI can make mistakes.",
       send: "Send",
       tour: "Show me around",
       nextStop: "Next →",
@@ -47,7 +47,7 @@
       placeholder: "Спроси о курсах, квизах или уходе…",
       welcome:
         "Привет, я Мила! Помогу выбрать курс, разобраться с вопросом квиза или изучить основы ухода и макияжа.",
-      privacy: "Сообщения и материалы сайта отправляются в OpenRouter / NVIDIA. Не отправляйте личные данные. ИИ может ошибаться.",
+      privacy: "Сообщения и материалы сайта отправляются подключённому ИИ-провайдеру. Не отправляйте личные данные. ИИ может ошибаться.",
       send: "Отправить",
       tour: "Прогулка с Милой",
       nextStop: "Дальше →",
