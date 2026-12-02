@@ -94,7 +94,7 @@ function header(view = "") {
           : view === "auth"
             ? ""
             : account.hasAccount
-              ? '<a class="pill outline" href="#/auth?mode=login">Sign In</a><a class="pill outline" href="#/auth?mode=signup">Create Account</a>'
+              ? '<a class="pill outline" href="#/auth?mode=login">Sign In</a>'
               : '<a class="pill outline" href="#/auth?mode=signup">Create Account</a>'
       }
     </div>
