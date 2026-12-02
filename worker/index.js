@@ -123,7 +123,7 @@ export default {
           url.pathname.startsWith("/api/auth/")
         )
           return await authApi(request, env, url, owner);
-        const session = await getSession(request, env.DB, owner, env.privateHttpAuth);
+        const session = await getSession(request, env, owner);
         if (url.pathname === "/api/mila") {
           if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
           if (!sameOrigin(request, url)) return json({ error: "Invalid request origin." }, 403);
@@ -139,11 +139,11 @@ export default {
             env.DB,
             url,
             owner,
-            session,
+            session?.owner_id === owner ? session : null,
             env.authoritativeCatalog === true,
           );
         if (["/api/learning", "/api/profile"].includes(url.pathname))
-          return await learningApi(request, env.DB, url, owner, session);
+          return await learningApi(request, env.DB, url, session?.owner_id, session);
         return json({ error: "Not found." }, 404);
       } catch {
         return json(

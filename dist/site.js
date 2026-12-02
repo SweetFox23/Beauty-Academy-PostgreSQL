@@ -93,7 +93,7 @@ function header(view = "") {
           ? `<a class="top-avatar" href="#/profile" aria-label="My Profile"><img src="${art("profile-portrait")}" alt=""></a>`
           : view === "auth"
             ? ""
-            : account.hasAccount
+            : account.allowSignup === false || (account.hasAccount && !account.multipleAccounts)
               ? '<a class="pill outline" href="#/auth?mode=login">Sign In</a>'
               : '<a class="pill outline" href="#/auth?mode=signup">Create Account</a>'
       }
@@ -285,7 +285,7 @@ function renderCourse(course) {
         <div class="course-meta"><span>${icon("clock")} ${weeksLabel(course.weeks)}</span><span>${icon("play")} ${lessons.length} lessons</span><span>${count}/${lessons.length} completed</span>
           ${Object.hasOwn(quizResults, course.id) ? `<span>Last quiz: ${quizResults[course.id].score}/${quizResults[course.id].total}</span>` : ""}</div>
         <div class="course-actions">${next ? `<a class="pill dark" href="${lessonHref(course, next)}">${count && count < lessons.length ? "Continue Learning" : "Start Learning"} →</a>` : ""}${favoriteButton(course)}
-          ${account.user || account.local ? `<a class="pill outline" href="#/edit/${course.id}">Edit Course</a>` : ""}</div>
+          ${canManageCourses() ? `<a class="pill outline" href="#/edit/${course.id}">Edit Course</a>` : ""}</div>
       </div>
     </section>
     <section class="course-details">
@@ -539,7 +539,7 @@ function renderProfile(page = "") {
     <main class="profile-layout">
       <aside class="profile-sidebar">
         <div class="profile-person"><div class="profile-avatar"><img src="${art("profile-portrait")}" alt=""><button class="circle" data-action="edit-profile" aria-label="Edit profile">${icon("edit")}</button></div>
-          <h2>${name}</h2><p>Instructor</p></div>
+          <h2>${name}</h2><p>${canManageCourses() ? "Instructor" : "Student"}</p></div>
         <nav aria-label="Profile navigation">${profileNav.map(([path, symbol, title]) => `<a href="#/profile${path ? "/" + path : ""}" ${page === path ? 'aria-current="page"' : ""}>${icon(symbol)}${title}</a>`).join("")}</nav>
         ${account.user ? `<button class="log-out" data-action="logout">${icon("exit")}Sign Out</button>` : ""}
         <a class="profile-promo" href="#/courses"><span>Grow your<br>academy with<br>Beauty Academy</span><span class="circle" aria-hidden="true">→</span></a>
@@ -548,7 +548,7 @@ function renderProfile(page = "") {
         <section class="profile-banner"><h1>My Profile</h1><p>Manage your courses, track your progress<br class="desktop"> and grow your academy.</p></section>
         <section class="profile-totals" aria-label="Academy statistics">
           <div><span>Published Courses</span><strong>${publishedCourses().length}</strong></div><div><span>Lessons Completed</span><strong>${library.reduce((sum, course) => sum + progressFor(course), 0)}</strong></div><div><span>Course Views</span><strong>${chartData(90).count}</strong></div>
-          <a class="pill dark" href="#/edit/new">Create Course <span aria-hidden="true">＋</span></a>
+          ${canManageCourses() ? '<a class="pill dark" href="#/edit/new">Create Course <span aria-hidden="true">＋</span></a>' : ""}
         </section>
         ${renderSection ? renderSection() : `${profileCourses(false)}<div class="profile-bottom">${activity()}${statistics()}</div>`}
       </div>
@@ -585,7 +585,10 @@ function route() {
     const mode = new URLSearchParams(queryString).get("mode");
     renderAuth(mode === "signup" || mode === "login" ? mode : "");
   } else if (view === "courses") renderCatalog(id);
-  else if (view === "edit") renderEditor(id);
+  else if (view === "edit") {
+    if (canManageCourses()) renderEditor(id);
+    else renderMissing("Course editor");
+  }
   else if (
     ["course", "lesson", "quiz"].includes(view) &&
     (!course || course.status === "archived")

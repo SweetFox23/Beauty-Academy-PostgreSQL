@@ -113,7 +113,8 @@ function afterAuth() {
 }
 
 function renderAuth(requestedMode = "") {
-  const mode = requestedMode || authMode || (account.hasAccount || account.allowSignup === false ? "login" : "signup");
+  const signupAllowed = account.allowSignup !== false && (account.multipleAccounts || !account.hasAccount);
+  const mode = requestedMode || authMode || (signupAllowed ? "signup" : "login");
   const externalHttp = location.protocol === "http:" &&
     !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const title = {
@@ -138,7 +139,7 @@ function renderAuth(requestedMode = "") {
         <div class="account-actions"><button class="pill outline" data-account="copy">Copy Code</button>
           <button class="pill dark" data-account="continue">${account.user ? "Continue to My Profile →" : "Continue to Sign In →"}</button></div>
         <p id="account-status" role="status"></p>`
-          : mode === "signup" && account.hasAccount
+          : mode === "signup" && account.hasAccount && !account.multipleAccounts
             ? `<h1>Create Your Account</h1><p>An account already exists. This installation supports one account.</p><a class="pill outline" href="#/auth?mode=login">Sign In →</a>`
             : account.readOnly || (externalHttp && !account.privateHttpAuth)
             ? `<h1>${title}</h1><p>Use an HTTPS address or an SSH tunnel to create an account or sign in.</p><a class="pill outline" href="#/courses">Browse Courses →</a>`
@@ -160,17 +161,22 @@ function renderAuth(requestedMode = "") {
       </form>
       ${
         mode === "login"
-          ? '<button class="account-link" data-account="recover">Forgot your password?</button>'
+          ? `<button class="account-link" data-account="recover">Forgot your password?</button>
+            ${signupAllowed ? '<a class="account-link" href="#/auth?mode=signup">Create Account</a>' : ""}`
           : mode === "recover"
             ? '<button class="account-link" data-account="login">Back to Sign In</button>'
             : mode === "password"
               ? '<a class="account-link" href="#/profile/settings">Back to Settings</a>'
-              : ""
+              : '<a class="account-link" href="#/auth?mode=login">Already have an account? Sign In</a>'
       }
       `
       }
     </section>
   </main></div>`;
+}
+
+function canManageCourses() {
+  return account.local || (!!account.user && account.canManageCourses !== false);
 }
 
 document.addEventListener("click", async (event) => {

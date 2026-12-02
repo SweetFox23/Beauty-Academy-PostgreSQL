@@ -13,6 +13,10 @@ export async function setupPostgres(pool) {
     new URL("postgres/002_owner_relationships.sql", root),
     "utf8",
   );
+  const accounts = await readFile(
+    new URL("postgres/003_multiple_accounts.sql", root),
+    "utf8",
+  );
   const context = createContext({ URL });
   for (const file of [
     "content.js",
@@ -34,6 +38,7 @@ export async function setupPostgres(pool) {
     await client.query("SELECT pg_advisory_xact_lock(1062663162)");
     await client.query(schema);
     await client.query(upgrade);
+    await client.query(accounts);
     await client.query(
       "INSERT INTO academy_owners(owner_id) VALUES ($1) ON CONFLICT DO NOTHING",
       [postgresOwner],

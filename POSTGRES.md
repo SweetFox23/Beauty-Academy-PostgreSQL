@@ -48,7 +48,7 @@ SELECT course_id, title, status FROM academy_courses;
 ## Связи таблиц
 
 - `academy_owners → course_edits` — 1:N. Каталог относится к владельцу сайта и создаётся ещё до регистрации аккаунта.
-- `academy_owners → site_accounts` — 1:0..1. У владельца может быть один аккаунт входа.
+- `academy_owners → site_accounts` — 1:0..1 по `owner_id` и 1:N по `academy_id`. В установке PostgreSQL первый аккаунт управляет курсами, а следующие аккаунты используют общий каталог и сохраняют собственный прогресс.
 - `academy_owners → site_auth_attempts` — 1:0..1. Запись об ограничении попыток может появиться до регистрации.
 - `site_accounts → site_sessions` — 1:N. Один аккаунт может иметь несколько сеансов.
 - `site_accounts → site_learning` — 1:0..1. Запись прогресса появляется после первого действия.

@@ -49,7 +49,7 @@ try {
   );
   process.exit(1);
 }
-const env = { DB: postgresAdapter(pool), authoritativeCatalog: true,
+const env = { DB: postgresAdapter(pool), authoritativeCatalog: true, multipleAccounts: true,
   milaChat: createMilaChat(await loadMilaConfig()) };
 const localHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`]);
 const publicEnv = {

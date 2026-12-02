@@ -76,12 +76,19 @@ function displayNameFor(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+const accountColumns = "owner_id, username, display_name, password_hash, password_salt, recovery_hash, password_epoch";
+
 function accountQuery(db, owner) {
   return db
-    .prepare(
-      "SELECT username, display_name, password_hash, password_salt, recovery_hash, password_epoch FROM site_accounts WHERE owner_id = ?",
-    )
+    .prepare(`SELECT ${accountColumns} FROM site_accounts WHERE owner_id = ?`)
     .bind(owner)
+    .first();
+}
+
+function academyAccountQuery(db, academy, username) {
+  return db
+    .prepare(`SELECT ${accountColumns} FROM site_accounts WHERE academy_id = ? AND username = ?`)
+    .bind(academy, username)
     .first();
 }
 
@@ -103,16 +110,16 @@ function sessionHeader(value, privateHttpAuth, maxAge = sessionDuration) {
   return `${name}=${value}; Path=/; Max-Age=${maxAge}${secure}; HttpOnly; SameSite=Lax`;
 }
 
-async function getSession(request, db, owner, privateHttpAuth) {
-  const token = cookie(request, privateHttpAuth);
+async function getSession(request, env, owner) {
+  const token = cookie(request, env.privateHttpAuth);
   if (!token || !owner) return null;
-  const result = await db
+  const scope = env.multipleAccounts ? "a.academy_id" : "s.owner_id";
+  return env.DB
     .prepare(
-      "SELECT a.username, a.display_name, a.password_epoch FROM site_sessions s JOIN site_accounts a ON a.owner_id = s.owner_id AND a.password_epoch = s.password_epoch WHERE s.token_hash = ? AND s.owner_id = ? AND s.expires_at > ?",
+      `SELECT a.owner_id, a.username, a.display_name, a.password_epoch FROM site_sessions s JOIN site_accounts a ON a.owner_id = s.owner_id AND a.password_epoch = s.password_epoch WHERE s.token_hash = ? AND ${scope} = ? AND s.expires_at > ?`,
     )
     .bind(await digest(token), owner, Date.now())
     .first();
-  return result;
 }
 
 function sameOrigin(request, url) {
@@ -180,8 +187,9 @@ function recoveryValue(value) {
   return /^[a-f0-9]{48}$/.test(clean) ? clean : "";
 }
 
-async function signup(db, owner, request, input, account, privateHttpAuth) {
-  if (account)
+async function signup(env, owner, request, input, account) {
+  const { DB: db, privateHttpAuth, multipleAccounts } = env;
+  if (!multipleAccounts && account)
     return json(
       {
         error: "An account already exists. Sign in or use your recovery code.",
@@ -211,22 +219,31 @@ async function signup(db, owner, request, input, account, privateHttpAuth) {
   const salt = randomHex(16);
   const recovery = recoveryParts();
   const hash = await hashPassword(input.password, salt);
-  const result = await db
-    .prepare(
+  const values = [username, displayName, hash, salt, await digest(recovery.token)];
+  let accountOwner = owner;
+  if (multipleAccounts) {
+    const ownerAccount = await db.prepare(
+      "INSERT INTO site_accounts (owner_id, academy_id, username, display_name, password_hash, password_salt, recovery_hash) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+    ).bind(owner, owner, ...values).run();
+    if (!ownerAccount.meta.changes) {
+      accountOwner = "student-" + randomHex(16);
+      try {
+        await db.prepare(
+          "WITH new_owner AS (INSERT INTO academy_owners (owner_id) VALUES (?) RETURNING owner_id) INSERT INTO site_accounts (owner_id, academy_id, username, display_name, password_hash, password_salt, recovery_hash) SELECT owner_id, ?, ?, ?, ?, ?, ? FROM new_owner",
+        ).bind(accountOwner, owner, ...values).run();
+      } catch (error) {
+        if (error.code !== "23505" || error.constraint !== "site_accounts_academy_username") throw error;
+        return json({ error: "This username is already registered. Sign in or choose another username." }, 409);
+      }
+    }
+  } else {
+    const result = await db.prepare(
       "INSERT INTO site_accounts (owner_id, username, display_name, password_hash, password_salt, recovery_hash) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(owner_id) DO NOTHING",
-    )
-    .bind(
-      owner,
-      username,
-      displayName,
-      hash,
-      salt,
-      await digest(recovery.token),
-    )
-    .run();
-  if (!result.meta.changes)
-    return json({ error: "An account already exists. Sign in." }, 409);
-  const header = await mintSession(db, owner, 1, request, privateHttpAuth);
+    ).bind(owner, ...values).run();
+    if (!result.meta.changes)
+      return json({ error: "An account already exists. Sign in." }, 409);
+  }
+  const header = await mintSession(db, accountOwner, 1, request, privateHttpAuth);
   return json(
     { user: { username, displayName }, recoveryCode: recovery.formatted },
     201,
@@ -272,8 +289,6 @@ async function replacePassword(db, owner, request, input, account, recover, priv
       );
     }
   } else {
-    if (!(await getSession(request, db, owner, privateHttpAuth)))
-      return json({ error: "Sign in again first." }, 401);
     if (
       !usablePassword(input.currentPassword) ||
       !secureEqual(
@@ -316,18 +331,20 @@ async function replacePassword(db, owner, request, input, account, recover, priv
 }
 
 async function authApi(request, env, url, owner) {
-  const { DB: db, privateHttpAuth } = env;
+  const { DB: db, privateHttpAuth, multipleAccounts } = env;
   if (url.pathname === "/api/session") {
     if (request.method !== "GET")
       return json({ error: "Method not allowed." }, 405);
-    const session = await getSession(request, db, owner, privateHttpAuth);
+    const session = await getSession(request, env, owner);
     const account = session || (await accountQuery(db, owner));
-    const learning = session ? await readLearning(db, owner) : null;
+    const accountOwner = session?.owner_id;
+    const learning = accountOwner ? await readLearning(db, accountOwner) : null;
     return json({
       hasAccount: !!account,
       user: session ? cleanUser(session) : null,
       learning: learning?.state ?? null,
-      needsImport: session ? learning.revision === 0 : false,
+      needsImport: !!learning && accountOwner === owner && learning.revision === 0,
+      ...(multipleAccounts ? { multipleAccounts: true, canManageCourses: accountOwner === owner } : {}),
       ...(env.readOnly ? { readOnly: true } : {}),
       ...(env.allowSignup === false ? { allowSignup: false } : {}),
       ...(privateHttpAuth ? { privateHttpAuth: true } : {}),
@@ -342,12 +359,13 @@ async function authApi(request, env, url, owner) {
     return json({ error: "The site owner creates the account from the local address." }, 403);
   if (action === "logout") {
     const token = cookie(request, privateHttpAuth);
-    if (token)
+    const session = token && await getSession(request, env, owner);
+    if (session)
       await db
         .prepare(
           "DELETE FROM site_sessions WHERE owner_id = ? AND token_hash = ?",
         )
-        .bind(owner, await digest(token))
+        .bind(session.owner_id, await digest(token))
         .run();
     return json({ ok: true }, 200, { "Set-Cookie": sessionHeader("", privateHttpAuth, 0) });
   }
@@ -355,19 +373,29 @@ async function authApi(request, env, url, owner) {
     return json({ error: "Not found." }, 404);
   const input = await parseBody(request, 4096);
   if (!input) return json({ error: "Invalid request." }, 400);
-  const account = await accountQuery(db, owner);
-  const retry = await authBudget(db, owner);
+  let account;
+  if (action === "password") {
+    const session = await getSession(request, env, owner);
+    if (!session) return json({ error: "Sign in again first." }, 401);
+    account = await accountQuery(db, session.owner_id);
+  } else if (multipleAccounts) {
+    if (action !== "signup") account = await academyAccountQuery(db, owner, usernameFor(input.username));
+  } else {
+    account = await accountQuery(db, owner);
+  }
+  const accountOwner = account?.owner_id || owner;
+  const retry = await authBudget(db, accountOwner);
   if (retry)
     return json(
       { error: "Too many attempts. Try again in a few minutes." },
       429,
       { "Retry-After": String(retry) },
     );
-  if (action === "signup") return signup(db, owner, request, input, account, privateHttpAuth);
-  if (action === "login") return login(db, owner, request, input, account, privateHttpAuth);
+  if (action === "signup") return signup(env, owner, request, input, account);
+  if (action === "login") return login(db, accountOwner, request, input, account, privateHttpAuth);
   return replacePassword(
     db,
-    owner,
+    accountOwner,
     request,
     input,
     account,
