@@ -112,8 +112,10 @@ function afterAuth() {
   location.replace(destination);
 }
 
-function renderAuth() {
-  const mode = authMode || (account.hasAccount ? "login" : "signup");
+function renderAuth(requestedMode = "") {
+  const mode = requestedMode || authMode || (account.hasAccount || account.allowSignup === false ? "login" : "signup");
+  const externalHttp = location.protocol === "http:" &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const title = {
     signup: "Create Your Account",
     login: "Sign In",
@@ -134,10 +136,16 @@ function renderAuth() {
         <p>Keep this code somewhere safe. You’ll need it to reset your password if you forget it.</p>
         <code class="recovery-code" aria-label="Recovery code">${escapeHtml(recoverCode)}</code>
         <div class="account-actions"><button class="pill outline" data-account="copy">Copy Code</button>
-          <button class="pill dark" data-account="continue">Continue to My Profile →</button></div>
+          <button class="pill dark" data-account="continue">${account.user ? "Continue to My Profile →" : "Continue to Sign In →"}</button></div>
         <p id="account-status" role="status"></p>`
-          : account.local
+          : mode === "signup" && account.hasAccount
+            ? `<h1>Create Your Account</h1><p>An account already exists. This installation supports one account.</p><a class="pill outline" href="#/auth?mode=login">Sign In →</a>`
+            : account.readOnly || externalHttp
+            ? `<h1>${title}</h1><p>Use an HTTPS address or an SSH tunnel to create an account or sign in.</p><a class="pill outline" href="#/courses">Browse Courses →</a>`
+            : account.local
             ? `<h1>Account Sign-In</h1><p>Sign-in is available on the hosted site. You’re viewing the offline copy.</p><a class="pill outline" href="#/courses">Browse Courses →</a>`
+            : mode === "signup" && account.allowSignup === false
+            ? `<h1>Create Your Account</h1><p>Account creation is available from the local address.</p><a class="pill outline" href="#/auth?mode=login">Sign In →</a>`
             : `<h1>${title}</h1>
       <p>${mode === "signup" ? "Create a username and password for Beauty Academy." : mode === "recover" ? "Enter the recovery code you saved when you created your account." : mode === "password" ? "Changing your password signs out your other devices." : "Access your courses, progress and profile."}</p>
       <form id="account-form" data-mode="${mode}">
@@ -170,7 +178,13 @@ document.addEventListener("click", async (event) => {
   if (!button || authBusy) return;
   const action = button.dataset.account;
   if (action === "continue") {
-    afterAuth();
+    if (account.user) afterAuth();
+    else {
+      recoverCode = "";
+      authMode = "login";
+      if (location.hash === "#/auth?mode=login") renderAuth("login");
+      else location.hash = "#/auth?mode=login";
+    }
     return;
   }
   if (action === "copy") {
@@ -216,6 +230,12 @@ document.addEventListener("submit", async (event) => {
     form.reset();
     recoverCode = result.recoveryCode ?? "";
     await readSiteSession();
+    if (!account.user && recoverCode) {
+      renderAuth();
+      document.querySelector("#account-status").textContent =
+        "Save your recovery code, then sign in again.";
+      return;
+    }
     if (!account.user)
       throw new Error(
         "The account was updated, but the session was not opened. Sign in again.",

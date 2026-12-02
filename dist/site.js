@@ -93,7 +93,9 @@ function header(view = "") {
           ? `<a class="top-avatar" href="#/profile" aria-label="My Profile"><img src="${art("profile-portrait")}" alt=""></a>`
           : view === "auth"
             ? ""
-            : `<a class="pill outline" href="#/auth">${account.hasAccount ? "Sign In" : "Create Account"}</a>`
+            : account.hasAccount
+              ? '<a class="pill outline" href="#/auth?mode=login">Sign In</a><a class="pill outline" href="#/auth?mode=signup">Create Account</a>'
+              : '<a class="pill outline" href="#/auth?mode=signup">Create Account</a>'
       }
     </div>
   </header>`;
@@ -580,7 +582,8 @@ function route() {
       afterAuth();
       return;
     }
-    renderAuth();
+    const mode = new URLSearchParams(queryString).get("mode");
+    renderAuth(mode === "signup" || mode === "login" ? mode : "");
   } else if (view === "courses") renderCatalog(id);
   else if (view === "edit") renderEditor(id);
   else if (
