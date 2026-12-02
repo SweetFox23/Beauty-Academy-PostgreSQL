@@ -115,13 +115,15 @@ export default {
           401,
         );
       if (!env.DB) return json({ error: "Site database is unavailable." }, 503);
+      if (env.readOnly && request.method !== "GET")
+        return json({ error: "This address only supports browsing the catalog." }, 403);
       try {
         if (
           url.pathname === "/api/session" ||
           url.pathname.startsWith("/api/auth/")
         )
-          return await authApi(request, env.DB, url, owner);
-        const session = await getSession(request, env.DB, owner);
+          return await authApi(request, env, url, owner);
+        const session = await getSession(request, env.DB, owner, env.privateHttpAuth);
         if (url.pathname === "/api/mila") {
           if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
           if (!sameOrigin(request, url)) return json({ error: "Invalid request origin." }, 403);

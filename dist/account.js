@@ -140,7 +140,7 @@ function renderAuth(requestedMode = "") {
         <p id="account-status" role="status"></p>`
           : mode === "signup" && account.hasAccount
             ? `<h1>Create Your Account</h1><p>An account already exists. This installation supports one account.</p><a class="pill outline" href="#/auth?mode=login">Sign In →</a>`
-            : account.readOnly || externalHttp
+            : account.readOnly || (externalHttp && !account.privateHttpAuth)
             ? `<h1>${title}</h1><p>Use an HTTPS address or an SSH tunnel to create an account or sign in.</p><a class="pill outline" href="#/courses">Browse Courses →</a>`
             : account.local
             ? `<h1>Account Sign-In</h1><p>Sign-in is available on the hosted site. You’re viewing the offline copy.</p><a class="pill outline" href="#/courses">Browse Courses →</a>`

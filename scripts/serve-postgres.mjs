@@ -1,4 +1,6 @@
 import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import pg from "pg";
 import { postgresAdapter } from "./postgres-adapter.mjs";
@@ -16,9 +18,19 @@ const database = {
   max: 5,
 };
 const port = Number(process.env.BEAUTY_PORT || 8471);
+const publicAddress = process.env.BEAUTY_PUBLIC_ORIGIN;
+const publicOrigin = publicAddress ? new URL(publicAddress) : null;
+if (publicOrigin && (publicOrigin.origin !== publicAddress ||
+  !["http:", "https:"].includes(publicOrigin.protocol)))
+  throw new Error("BEAUTY_PUBLIC_ORIGIN must be an HTTP(S) origin without a trailing slash.");
+const allowPrivateHttp = process.env.BEAUTY_ALLOW_PRIVATE_HTTP_AUTH === "1";
+if (allowPrivateHttp && (publicOrigin?.protocol !== "http:" ||
+  !/^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(publicOrigin.hostname)))
+  throw new Error("BEAUTY_ALLOW_PRIVATE_HTTP_AUTH requires a private IPv4 BEAUTY_PUBLIC_ORIGIN.");
 
-const password =
-  process.env.PGPASSWORD ||
+const credentialsDirectory = process.env.CREDENTIALS_DIRECTORY;
+const password = process.env.PGPASSWORD ||
+  (credentialsDirectory && (await readFile(join(credentialsDirectory, "pg-password"), "utf8")).replace(/\r?\n$/, "")) ||
   (await readSecret(`PostgreSQL password for ${database.user}: `));
 const pool = new pg.Pool({ ...database, password });
 try {
@@ -39,12 +51,19 @@ try {
 }
 const env = { DB: postgresAdapter(pool), authoritativeCatalog: true,
   milaChat: createMilaChat(await loadMilaConfig()) };
-const hosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`]);
+const localHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`]);
+const publicEnv = {
+  ...env,
+  readOnly: publicOrigin?.protocol === "http:" && !allowPrivateHttp,
+  allowSignup: allowPrivateHttp,
+  privateHttpAuth: allowPrivateHttp,
+};
 
 const server = createServer(async (incoming, outgoing) => {
   const host = incoming.headers.host;
+  const isPublic = publicOrigin !== null && host === publicOrigin.host;
   if (
-    !hosts.has(host) ||
+    (!localHosts.has(host) && !isPublic) ||
     !incoming.url?.startsWith("/") ||
     incoming.url.startsWith("//")
   ) {
@@ -52,16 +71,23 @@ const server = createServer(async (incoming, outgoing) => {
     return;
   }
   try {
+    const origin = isPublic ? publicOrigin.origin : `http://${host}`;
+    const url = new URL(incoming.url, origin);
+    if (url.origin !== origin) {
+      outgoing.writeHead(400).end("Invalid local address.");
+      return;
+    }
     const headers = new Headers(incoming.headers);
-    // The listener is loopback-only. The caller cannot choose this account scope.
+    // The reverse proxy forwards the public Host. All requests use this site's owner.
     headers.set("oai-authenticated-user-id", postgresOwner);
+    if (isPublic && publicEnv.readOnly) headers.delete("cookie");
     const hasBody = !["GET", "HEAD"].includes(incoming.method);
-    const request = new Request(`http://${host}${incoming.url}`, {
+    const request = new Request(url, {
       method: incoming.method,
       headers,
       ...(hasBody ? { body: Readable.toWeb(incoming), duplex: "half" } : {}),
     });
-    const response = await application.fetch(request, env);
+    const response = await application.fetch(request, isPublic ? publicEnv : env);
     const resultHeaders = Object.fromEntries(response.headers);
     const cookies = response.headers.getSetCookie();
     if (cookies.length) resultHeaders["set-cookie"] = cookies;

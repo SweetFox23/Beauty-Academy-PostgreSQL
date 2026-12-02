@@ -89,19 +89,22 @@ function cleanUser(row) {
   return { username: row.username, displayName: row.display_name };
 }
 
-function cookie(request) {
-  const match = (request.headers.get("cookie") ?? "").match(
-    /(?:^|;\s*)__Host-beauty_session=([a-f0-9]{64})(?:;|$)/,
-  );
+function cookie(request, privateHttpAuth) {
+  const pattern = privateHttpAuth
+    ? /(?:^|;\s*)beauty_lan_session=([a-f0-9]{64})(?:;|$)/
+    : /(?:^|;\s*)__Host-beauty_session=([a-f0-9]{64})(?:;|$)/;
+  const match = (request.headers.get("cookie") ?? "").match(pattern);
   return match?.[1];
 }
 
-function sessionHeader(value, maxAge = sessionDuration) {
-  return `${sessionCookie}=${value}; Path=/; Max-Age=${maxAge}; Secure; HttpOnly; SameSite=Lax`;
+function sessionHeader(value, privateHttpAuth, maxAge = sessionDuration) {
+  const name = privateHttpAuth ? "beauty_lan_session" : sessionCookie;
+  const secure = privateHttpAuth ? "" : "; Secure";
+  return `${name}=${value}; Path=/; Max-Age=${maxAge}${secure}; HttpOnly; SameSite=Lax`;
 }
 
-async function getSession(request, db, owner) {
-  const token = cookie(request);
+async function getSession(request, db, owner, privateHttpAuth) {
+  const token = cookie(request, privateHttpAuth);
   if (!token || !owner) return null;
   const result = await db
     .prepare(
@@ -133,10 +136,10 @@ async function authBudget(db, owner) {
     : Math.max(1, Math.ceil((row.window_until - now) / 1000));
 }
 
-async function mintSession(db, owner, epoch, request) {
+async function mintSession(db, owner, epoch, request, privateHttpAuth) {
   const token = randomHex(32);
   const now = Date.now();
-  const previous = cookie(request);
+  const previous = cookie(request, privateHttpAuth);
   const statements = [
     db
       .prepare(
@@ -163,7 +166,7 @@ async function mintSession(db, owner, epoch, request) {
     db.prepare("DELETE FROM site_auth_attempts WHERE owner_id = ?").bind(owner),
   );
   await db.batch(statements);
-  return sessionHeader(token);
+  return sessionHeader(token, privateHttpAuth);
 }
 
 function recoveryParts() {
@@ -177,7 +180,7 @@ function recoveryValue(value) {
   return /^[a-f0-9]{48}$/.test(clean) ? clean : "";
 }
 
-async function signup(db, owner, request, input, account) {
+async function signup(db, owner, request, input, account, privateHttpAuth) {
   if (account)
     return json(
       {
@@ -223,7 +226,7 @@ async function signup(db, owner, request, input, account) {
     .run();
   if (!result.meta.changes)
     return json({ error: "An account already exists. Sign in." }, 409);
-  const header = await mintSession(db, owner, 1, request);
+  const header = await mintSession(db, owner, 1, request, privateHttpAuth);
   return json(
     { user: { username, displayName }, recoveryCode: recovery.formatted },
     201,
@@ -231,7 +234,7 @@ async function signup(db, owner, request, input, account) {
   );
 }
 
-async function login(db, owner, request, input, account) {
+async function login(db, owner, request, input, account, privateHttpAuth) {
   if (!usablePassword(input.password))
     return json({ error: "Enter a username and password." }, 400);
   const hash = await hashPassword(
@@ -245,11 +248,11 @@ async function login(db, owner, request, input, account) {
   ) {
     return json({ error: "The username or password is incorrect." }, 401);
   }
-  const header = await mintSession(db, owner, account.password_epoch, request);
+  const header = await mintSession(db, owner, account.password_epoch, request, privateHttpAuth);
   return json({ user: cleanUser(account) }, 200, { "Set-Cookie": header });
 }
 
-async function replacePassword(db, owner, request, input, account, recover) {
+async function replacePassword(db, owner, request, input, account, recover, privateHttpAuth) {
   if (!account) return json({ error: "No account has been created yet." }, 404);
   if (!validNewPassword(input.password))
     return json(
@@ -269,7 +272,7 @@ async function replacePassword(db, owner, request, input, account, recover) {
       );
     }
   } else {
-    if (!(await getSession(request, db, owner)))
+    if (!(await getSession(request, db, owner, privateHttpAuth)))
       return json({ error: "Sign in again first." }, 401);
     if (
       !usablePassword(input.currentPassword) ||
@@ -303,6 +306,7 @@ async function replacePassword(db, owner, request, input, account, recover) {
     owner,
     account.password_epoch + 1,
     request,
+    privateHttpAuth,
   );
   return json(
     { user: cleanUser(account), recoveryCode: recovery.formatted },
@@ -311,11 +315,12 @@ async function replacePassword(db, owner, request, input, account, recover) {
   );
 }
 
-async function authApi(request, db, url, owner) {
+async function authApi(request, env, url, owner) {
+  const { DB: db, privateHttpAuth } = env;
   if (url.pathname === "/api/session") {
     if (request.method !== "GET")
       return json({ error: "Method not allowed." }, 405);
-    const session = await getSession(request, db, owner);
+    const session = await getSession(request, db, owner, privateHttpAuth);
     const account = session || (await accountQuery(db, owner));
     const learning = session ? await readLearning(db, owner) : null;
     return json({
@@ -323,6 +328,9 @@ async function authApi(request, db, url, owner) {
       user: session ? cleanUser(session) : null,
       learning: learning?.state ?? null,
       needsImport: session ? learning.revision === 0 : false,
+      ...(env.readOnly ? { readOnly: true } : {}),
+      ...(env.allowSignup === false ? { allowSignup: false } : {}),
+      ...(privateHttpAuth ? { privateHttpAuth: true } : {}),
     });
   }
   if (request.method !== "POST")
@@ -330,8 +338,10 @@ async function authApi(request, db, url, owner) {
   if (!sameOrigin(request, url))
     return json({ error: "Invalid request origin." }, 403);
   const action = url.pathname.split("/").at(-1);
+  if (action === "signup" && env.allowSignup === false)
+    return json({ error: "The site owner creates the account from the local address." }, 403);
   if (action === "logout") {
-    const token = cookie(request);
+    const token = cookie(request, privateHttpAuth);
     if (token)
       await db
         .prepare(
@@ -339,7 +349,7 @@ async function authApi(request, db, url, owner) {
         )
         .bind(owner, await digest(token))
         .run();
-    return json({ ok: true }, 200, { "Set-Cookie": sessionHeader("", 0) });
+    return json({ ok: true }, 200, { "Set-Cookie": sessionHeader("", privateHttpAuth, 0) });
   }
   if (!["signup", "login", "recover", "password"].includes(action))
     return json({ error: "Not found." }, 404);
@@ -353,8 +363,8 @@ async function authApi(request, db, url, owner) {
       429,
       { "Retry-After": String(retry) },
     );
-  if (action === "signup") return signup(db, owner, request, input, account);
-  if (action === "login") return login(db, owner, request, input, account);
+  if (action === "signup") return signup(db, owner, request, input, account, privateHttpAuth);
+  if (action === "login") return login(db, owner, request, input, account, privateHttpAuth);
   return replacePassword(
     db,
     owner,
@@ -362,5 +372,6 @@ async function authApi(request, db, url, owner) {
     input,
     account,
     action === "recover",
+    privateHttpAuth,
   );
 }
