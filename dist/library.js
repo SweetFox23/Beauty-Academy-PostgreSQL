@@ -184,7 +184,12 @@ let library = [...presetCourses];
 let libraryMode = "loading";
 let libraryError = "";
 
-function newCourse(name = "", id = crypto.randomUUID()) {
+function newEditorId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function newCourse(name = "", id = newEditorId()) {
   return {
     id,
     revision: 0,

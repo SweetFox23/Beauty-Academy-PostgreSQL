@@ -265,7 +265,7 @@ document.addEventListener("click", (event) => {
   if (type === "module") {
     if (operation === "add")
       modules.push({
-        id: crypto.randomUUID(),
+        id: newEditorId(),
         title: "Module " + (modules.length + 1),
       });
     else if (
@@ -287,7 +287,7 @@ document.addEventListener("click", (event) => {
   } else if (type === "lesson") {
     if (operation === "add")
       lessons.push({
-        id: crypto.randomUUID(),
+        id: newEditorId(),
         module: value,
         title: "",
         description: "",
