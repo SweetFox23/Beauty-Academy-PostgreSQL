@@ -48,12 +48,22 @@ SELECT course_id, title, status FROM academy_courses;
 ## Связи таблиц
 
 - `academy_owners → course_edits` — 1:N. Каталог относится к владельцу сайта и создаётся ещё до регистрации аккаунта.
-- `academy_owners → site_accounts` — 1:0..1 по `owner_id` и 1:N по `academy_id`. В установке PostgreSQL первый аккаунт управляет курсами, а следующие аккаунты используют общий каталог и сохраняют собственный прогресс.
+- `academy_owners → site_accounts` — 1:0..1 по `owner_id` и 1:N по `academy_id`. В установке PostgreSQL первый аккаунт управляет курсами. Для других аккаунтов администратор базы может включить редактор.
 - `academy_owners → site_auth_attempts` — 1:0..1. Запись об ограничении попыток может появиться до регистрации.
 - `site_accounts → site_sessions` — 1:N. Один аккаунт может иметь несколько сеансов.
 - `site_accounts → site_learning` — 1:0..1. Запись прогресса появляется после первого действия.
 
 `academy_metadata` отмечает, что начальный каталог уже загружен. `academy_courses` и `academy_lessons` читают данные из `course_edits`, а `academy_profiles` — из `site_accounts` и `site_learning`. Это зависимости представлений, а внешние ключи связывают таблицы.
+
+Чтобы дать существующему аккаунту доступ к общему редактору, выполни в базе `beauty_academy`, подставив логин из **Account Settings**:
+
+```sql
+UPDATE site_accounts
+SET course_editor = true
+WHERE academy_id = 'beauty-academy-local' AND username = 'your-login';
+```
+
+После `UPDATE 1` достаточно обновить страницу. Чтобы отозвать выданный доступ, выполни ту же команду с `false`.
 
 Если база уже создана старой версией, запусти `start-postgres.cmd` из обновлённого архива. При запуске скрипт добавит недостающие связи к существующим данным. Отдельно создать таблицы для новой базы можно через `postgres/001_schema.sql`, а обновить существующие вручную — через `postgres/002_owner_relationships.sql`.
 

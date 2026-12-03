@@ -565,7 +565,7 @@ function route() {
     !account.user &&
     !account.local
   ) {
-    visitAuth(location.hash);
+    visitAuth(location.hash, view === "edit" && account.hasAccount ? "login" : "");
     return;
   }
   const course = courseById(id);
@@ -587,7 +587,7 @@ function route() {
   } else if (view === "courses") renderCatalog(id);
   else if (view === "edit") {
     if (canManageCourses()) renderEditor(id);
-    else renderMissing("Course editor");
+    else renderEditorAccess();
   }
   else if (
     ["course", "lesson", "quiz"].includes(view) &&

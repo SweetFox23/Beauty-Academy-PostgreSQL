@@ -19,10 +19,18 @@ function editorMoves(type, id, index, length) {
     ${editorAction("Remove", type + "-remove", id)}`;
 }
 
+function renderEditorAccess() {
+  app.innerHTML = `<div class="inner">${header()}<main class="wrap"><section class="empty">
+    <h1>Course editor</h1>
+    <p>The account <strong>${escapeHtml(account.user.username)}</strong> needs instructor access to create or edit courses.</p>
+    <p><a class="pill outline" href="#/profile/settings">Account Settings</a></p>
+  </section></main></div>`;
+}
+
 function renderEditor(id) {
   const original = id === "new" ? null : courseById(id);
   if (id !== "new" && !original && !editorSessions.has(id)) {
-    renderMissing("Course editor");
+    renderMissing("Course Not Found");
     return;
   }
   const draft = editorSessions.get(id) ?? {

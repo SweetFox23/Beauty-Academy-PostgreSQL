@@ -97,11 +97,12 @@ async function importLocalProgress() {
     await sendLearning("import", legacy);
 }
 
-function visitAuth(destination = "#/profile") {
+function visitAuth(destination = "#/profile", mode = "") {
   authReturnTo = destination;
-  authMode = "";
-  if (location.hash === "#/auth") route();
-  else location.hash = "#/auth";
+  authMode = mode;
+  const address = mode ? "#/auth?mode=" + mode : "#/auth";
+  if (location.hash === address) route();
+  else location.hash = address;
 }
 
 function afterAuth() {

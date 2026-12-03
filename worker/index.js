@@ -56,7 +56,7 @@ async function courseApi(request, db, url, owner, session, authoritative) {
       ...storedJson(row.payload),
       revision: row.revision,
     }));
-    if (session) return json({ courses, authoritative });
+    if (mayEditCourses(session, owner)) return json({ courses, authoritative });
     return json({
       authoritative,
       courses: courses.filter(({ status }) => status === "published"),
@@ -69,6 +69,8 @@ async function courseApi(request, db, url, owner, session, authoritative) {
     return json({ error: "Method not allowed." }, 405);
   if (!session)
     return json({ error: "Sign in before changing a course." }, 401);
+  if (!mayEditCourses(session, owner))
+    return json({ error: "This account does not have permission to edit courses." }, 403);
   if (!sameOrigin(request, url))
     return json({ error: "Invalid request origin." }, 403);
   const course = await parseBody(request, 350_000);
@@ -139,7 +141,7 @@ export default {
             env.DB,
             url,
             owner,
-            session?.owner_id === owner ? session : null,
+            session,
             env.authoritativeCatalog === true,
           );
         if (["/api/learning", "/api/profile"].includes(url.pathname))

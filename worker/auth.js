@@ -114,12 +114,17 @@ async function getSession(request, env, owner) {
   const token = cookie(request, env.privateHttpAuth);
   if (!token || !owner) return null;
   const scope = env.multipleAccounts ? "a.academy_id" : "s.owner_id";
+  const editorColumn = env.multipleAccounts ? ", a.course_editor" : "";
   return env.DB
     .prepare(
-      `SELECT a.owner_id, a.username, a.display_name, a.password_epoch FROM site_sessions s JOIN site_accounts a ON a.owner_id = s.owner_id AND a.password_epoch = s.password_epoch WHERE s.token_hash = ? AND ${scope} = ? AND s.expires_at > ?`,
+      `SELECT a.owner_id, a.username, a.display_name, a.password_epoch${editorColumn} FROM site_sessions s JOIN site_accounts a ON a.owner_id = s.owner_id AND a.password_epoch = s.password_epoch WHERE s.token_hash = ? AND ${scope} = ? AND s.expires_at > ?`,
     )
     .bind(await digest(token), owner, Date.now())
     .first();
+}
+
+function mayEditCourses(session, owner) {
+  return session?.owner_id === owner || session?.course_editor === true;
 }
 
 function sameOrigin(request, url) {
@@ -344,7 +349,7 @@ async function authApi(request, env, url, owner) {
       user: session ? cleanUser(session) : null,
       learning: learning?.state ?? null,
       needsImport: !!learning && accountOwner === owner && learning.revision === 0,
-      ...(multipleAccounts ? { multipleAccounts: true, canManageCourses: accountOwner === owner } : {}),
+      ...(multipleAccounts ? { multipleAccounts: true, canManageCourses: mayEditCourses(session, owner) } : {}),
       ...(env.readOnly ? { readOnly: true } : {}),
       ...(env.allowSignup === false ? { allowSignup: false } : {}),
       ...(privateHttpAuth ? { privateHttpAuth: true } : {}),
